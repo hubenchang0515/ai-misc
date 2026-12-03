@@ -1,0 +1,891 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <link rel="canonical" href="https://misc.xplanc.org/opengraph"/>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="OpenGraph 解析预览工具：输入网址或粘贴 HTML 源码，解析 og:* 与 twitter:* 元数据，生成社交分享卡片预览，检查标题、描述、图片等字段的完整度并给出优化建议。">
+    <title>OpenGraph 解析预览</title>
+    <script src="vendor/tailwindcss/cdn-3.js"></script>
+    <script>
+        tailwind.config = { darkMode: 'class' };
+        // 主题默认：URL 参数 ?theme= 优先，否则跟随系统（无手动切换按钮）
+        (function () {
+            const p = new URLSearchParams(location.search).get('theme');
+            if (p === 'dark' || (p !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+                document.documentElement.classList.add('dark');
+            }
+        })();
+    </script>
+    <link rel="stylesheet" href="vendor/font-awesome/7.0.1/css/all.min.css">
+    <style>
+        body { font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+               background-image: radial-gradient(1100px 480px at 8% -12%, rgba(99,102,241,.16), transparent 62%),
+                                 radial-gradient(900px 420px at 94% -6%, rgba(6,182,212,.14), transparent 58%);
+               background-attachment: fixed; }
+        html.dark body { background-image: radial-gradient(1100px 480px at 8% -12%, rgba(99,102,241,.22), transparent 62%),
+                                radial-gradient(900px 420px at 94% -6%, rgba(6,182,212,.16), transparent 58%); }
+        .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+
+        /* 渐变大标题 */
+        .grad-title { background: linear-gradient(95deg, #4f46e5 0%, #9333ea 45%, #06b6d4 100%);
+                      -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+        .field { width: 100%; border: 1px solid #e2e8f0; border-radius: 10px; padding: 9px 12px; font-size: 13px; outline: none; background: #fff; }
+        .field:focus { border-color: #8b5cf6; box-shadow: 0 0 0 3px rgba(139,92,246,.2); }
+        .dark .field { background: #0f172a; border-color: #1e293b; color: #e2e8f0; }
+
+        textarea.field { resize: vertical; min-height: 220px; line-height: 1.6; font-size: 12.5px; }
+
+        .btn { display: inline-flex; align-items: center; gap: 6px;
+               background: linear-gradient(135deg, #7c3aed 0%, #4f46e5 55%, #0891b2 100%);
+               color: #fff; border: 0; border-radius: 10px;
+               padding: 10px 22px; font-size: 14px; font-weight: 700; cursor: pointer;
+               box-shadow: 0 6px 18px rgba(124,58,237,.38);
+               transition: transform .15s, box-shadow .15s, filter .15s; }
+        .btn:hover { transform: translateY(-1px); filter: brightness(1.08); box-shadow: 0 8px 22px rgba(124,58,246,.45); }
+        .btn:active { transform: translateY(0); }
+        .btn:disabled { opacity: .5; cursor: not-allowed; transform: none; box-shadow: none; }
+        .btn-ghost { display: inline-flex; align-items: center; gap: 5px; background: transparent; color: #475569;
+                     border: 1px solid #e2e8f0; padding: 5px 13px; font-size: 12px; font-weight: 600; border-radius: 8px; transition: all .15s; }
+        .btn-ghost:hover { background: #eef2ff; border-color: #c7d2fe; color: #4f46e5; }
+        .btn-ghost.active { background: linear-gradient(135deg, #6366f1, #a855f7); border-color: transparent; color: #fff; box-shadow: 0 4px 12px rgba(124,58,237,.35); }
+        .dark .btn-ghost { color: #94a3b8; border-color: #1e293b; }
+        .dark .btn-ghost:hover { background: rgba(99,102,241,.15); border-color: #4f46e5; color: #a5b4fc; }
+        .dark .btn-ghost.active { background: linear-gradient(135deg, #6366f1, #a855f7); border-color: transparent; color: #fff; }
+
+        .tab { border: 1.5px solid #e2e8f0; background: #fff; color: #475569; border-radius: 10px; padding: 8px 16px;
+               font-size: 13px; font-weight: 700; cursor: pointer; transition: all .15s; }
+        .tab:hover { border-color: #c4b5fd; color: #7c3aed; }
+        .tab.active { background: linear-gradient(135deg, #4f46e5 0%, #9333ea 100%); border-color: transparent; color: #fff;
+                      box-shadow: 0 5px 16px rgba(124,58,237,.4); }
+        .dark .tab { background: #0f172a; border-color: #1e293b; color: #94a3b8; }
+        .dark .tab:hover { border-color: #4f46e5; color: #a5b4fc; }
+        .dark .tab.active { background: linear-gradient(135deg, #4f46e5 0%, #9333ea 100%); border-color: transparent; color: #fff; }
+
+        .badge { display: inline-block; font-size: 10px; font-weight: 800; padding: 1px 7px; border-radius: 5px; white-space: nowrap; line-height: 1.6; letter-spacing: .2px; }
+        .b-og { background: #4f46e5; color: #fff; }
+        .b-tw { background: #0ea5e9; color: #fff; }
+        .b-mut { background: #e2e8f0; color: #475569; }
+        .dark .b-mut { background: #334155; color: #cbd5e1; }
+
+        /* 统计卡 */
+        .stat-card { position: relative; overflow: hidden; text-align: center; padding: 12px 8px 10px;
+                     border-radius: 14px; border: 1px solid rgba(148,163,184,.28);
+                     background: linear-gradient(180deg, color-mix(in srgb, var(--sc) 9%, #fff), #fff 70%); }
+        .stat-card::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 3px;
+                             background: linear-gradient(90deg, var(--sc), color-mix(in srgb, var(--sc) 45%, #fff)); }
+        .stat-card .stat-val { color: var(--sc); text-shadow: 0 0 14px color-mix(in srgb, var(--sc) 35%, transparent); }
+        .stat-card .stat-lbl { color: #64748b; }
+        .dark .stat-card { border-color: rgba(148,163,184,.2);
+                           background: linear-gradient(180deg, color-mix(in srgb, var(--sc) 20%, #0f172a), #0f172a 75%); }
+        .dark .stat-card .stat-lbl { color: #94a3b8; }
+
+        /* 检查结果 */
+        .panel-head { color: #fff; }
+        .ph-issue { background: linear-gradient(90deg, #4338ca, #7c3aed); }
+        .ph-meta { background: linear-gradient(90deg, #0f766e, #0891b2); }
+        .ins-row { display: flex; gap: 10px; align-items: flex-start; padding: 10px 16px; border-bottom: 1px solid rgba(226,228,235,.6); border-left: 4px solid transparent; }
+        .ins-row:last-child { border-bottom: 0; }
+        .ins-dot { flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; }
+        .ins-pass { background: #16a34a; color: #fff; }
+        .ins-warn { background: #f59e0b; color: #fff; }
+        .ins-err { background: #dc2626; color: #fff; }
+        .ins-info { background: #6366f1; color: #fff; }
+        .ins-row.r-pass { border-left-color: #16a34a; background: rgba(22,163,74,.05); }
+        .ins-row.r-warn { border-left-color: #f59e0b; background: rgba(245,158,11,.06); }
+        .ins-row.r-err { border-left-color: #dc2626; background: rgba(220,38,38,.05); }
+        .ins-row.r-info { border-left-color: #6366f1; background: rgba(99,102,241,.045); }
+        .dark .ins-row.r-pass { background: rgba(22,163,74,.08); }
+        .dark .ins-row.r-warn { background: rgba(245,158,11,.08); }
+        .dark .ins-row.r-err { background: rgba(220,38,38,.08); }
+        .dark .ins-row.r-info { background: rgba(99,102,241,.1); }
+        .ded-chip { display: inline-block; background: linear-gradient(135deg, #e11d48, #f43f5e); color: #fff;
+                    font-size: 10px; font-weight: 800; padding: 0 6px; border-radius: 5px;
+                    line-height: 1.5; vertical-align: 1px; letter-spacing: .2px; }
+
+        /* 预览卡片 */
+        .preview-card { border: 1px solid #e2e8f0; border-radius: 14px; overflow: hidden; background: #fff;
+                        max-width: 520px; box-shadow: 0 2px 10px rgba(15,23,42,.06); }
+        .dark .preview-card { background: #0f172a; border-color: #1e293b; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
+        .og-img, .tw-img { position: relative; overflow: hidden; background: #eef2ff; }
+        .og-img { aspect-ratio: 1.91 / 1; }
+        .tw-card:not(.tw-small) .tw-img { aspect-ratio: 1.91 / 1; }
+        .og-img img, .tw-img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+        .img-ph { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+                  color: #94a3b8; background: linear-gradient(135deg, #eef2ff, #e0f2fe); font-size: 10px; font-weight: 800; letter-spacing: 1px; }
+        .dark .img-ph { color: #64748b; background: linear-gradient(135deg, #1e1b4b, #0c4a6e); }
+        .og-body { padding: 12px 14px; }
+        .og-domain { font-size: 11px; text-transform: uppercase; color: #64748b; letter-spacing: .5px; font-weight: 700; }
+        .og-title { font-weight: 800; font-size: 16px; line-height: 1.3; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .og-desc { font-size: 12.5px; color: #64748b; margin-top: 4px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .dark .og-domain, .dark .og-desc { color: #94a3b8; }
+
+        .tw-card { display: flex; flex-direction: column; }
+        .tw-card.tw-small { flex-direction: row; }
+        .tw-card.tw-small .tw-img { width: 128px; flex: 0 0 128px; aspect-ratio: 1 / 1; }
+        .tw-body { padding: 12px 14px; min-width: 0; }
+        .tw-title { font-size: 15px; font-weight: 800; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .tw-desc { font-size: 13px; color: #64748b; margin-top: 3px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .tw-domain { font-size: 12px; color: #64748b; margin-top: 7px; }
+        .dark .tw-desc, .dark .tw-domain { color: #94a3b8; }
+
+        /* 元数据表格 */
+        .meta-head, .meta-row { display: grid; grid-template-columns: minmax(0,.9fr) minmax(0,1.7fr) 58px; gap: 10px; align-items: start; }
+        .meta-head { padding: 9px 14px; font-size: 10px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase;
+                     color: #fff; background: linear-gradient(90deg, #4f46e5, #9333ea 60%, #0891b2); }
+        .meta-row { padding: 8px 14px; border-bottom: 1px solid rgba(226,228,235,.6); font-size: 12px; }
+        .meta-row:last-child { border-bottom: 0; }
+        .meta-row:nth-child(even) { background: rgba(99,102,241,.035); }
+        .dark .meta-row { border-color: rgba(30,41,59,.6); }
+        .dark .meta-row:nth-child(even) { background: rgba(99,102,241,.07); }
+        .meta-key { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; color: #4f46e5; word-break: break-all; line-height: 1.5; }
+        .dark .meta-key { color: #a5b4fc; }
+        .meta-val { color: #334155; word-break: break-all; line-height: 1.5; }
+        .dark .meta-val { color: #cbd5e1; }
+        .meta-src { justify-self: start; }
+
+        .tip-bar { background: linear-gradient(90deg, rgba(99,102,241,.14), rgba(168,85,247,.14) 50%, rgba(6,182,212,.14));
+                   border: 1px solid rgba(139,92,246,.4); }
+        .tip-bar b { color: #6d28d9; }
+        .dark .tip-bar b { color: #c4b5fd; }
+
+        .toast { position: fixed; left: 50%; bottom: 32px; transform: translateX(-50%) translateY(20px); opacity: 0; transition: all .25s ease; z-index: 60; }
+        .toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
+
+        .spin { display: inline-block; width: 13px; height: 13px; border: 2px solid rgba(255,255,255,.4);
+                border-top-color: #fff; border-radius: 50%; animation: spin .7s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        .dark ::-webkit-scrollbar-thumb { background: #334155; }
+    </style>
+</head>
+<body class="bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 min-h-screen py-8 px-4 transition-colors duration-300">
+
+    <div class="max-w-6xl mx-auto">
+        <header class="mb-6">
+            <h1 class="grad-title text-3xl sm:text-4xl font-black tracking-tight"><span data-i18n="h1Main">OpenGraph</span> <span data-i18n="h1Accent">解析预览</span></h1>
+            <p class="text-slate-500 dark:text-slate-400 text-sm mt-1" data-i18n="subtitle">
+                解析 og:* / twitter:* 元数据 · 社交分享卡片预览 · 完整度检查（纯前端处理）
+            </p>
+        </header>
+
+        <!-- ============ 输入区 ============ -->
+        <section class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm mb-6">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div class="flex gap-2 flex-wrap">
+                    <button id="tabUrl" class="tab active" onclick="switchMode('url')">
+                        <i class="fa-solid fa-link mr-1"></i><span data-i18n="tabUrl">输入网址</span>
+                    </button>
+                    <button id="tabHtml" class="tab" onclick="switchMode('html')">
+                        <i class="fa-solid fa-code mr-1"></i><span data-i18n="tabHtml">粘贴 HTML 源码</span>
+                    </button>
+                </div>
+                <button class="btn-ghost" onclick="loadExample()">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i><span data-i18n="loadExample">加载示例</span>
+                </button>
+            </div>
+
+            <div id="inputUrl" class="space-y-3">
+                <div class="flex flex-col sm:flex-row gap-2">
+                    <input id="urlInput" type="text" class="field mono flex-1" data-i18n-ph="phUrl"
+                        placeholder="输入网址，如 example.com 或 https://example.com/page"
+                        onkeydown="if(event.key==='Enter')doAnalyze()">
+                    <button id="btnAnalyzeUrl" class="btn" onclick="doAnalyze()">
+                        <i class="fa-solid fa-magnifying-glass"></i><span data-i18n="btnAnalyze">解析预览</span>
+                    </button>
+                </div>
+                <p class="text-xs text-slate-400 dark:text-slate-500" data-i18n="urlHint">
+                    部分站点有防爬保护，可能抓取失败；失败时请改用「粘贴 HTML 源码」。
+                </p>
+            </div>
+
+            <div id="inputHtml" class="hidden space-y-3">
+                <textarea id="htmlInput" class="field mono" data-i18n-ph="phHtml"
+                    placeholder="在此粘贴完整 HTML 源码（浏览器中右键 → 查看网页源代码 → 全选复制）…"></textarea>
+                <div class="flex flex-col sm:flex-row gap-2 sm:items-center">
+                    <input id="baseInput" type="text" class="field mono flex-1" data-i18n-ph="phBase"
+                        placeholder="可选：页面网址（用于解析相对图片地址），如 https://example.com/page">
+                    <button id="btnAnalyzeHtml" class="btn" onclick="doAnalyze()">
+                        <i class="fa-solid fa-magnifying-glass"></i><span data-i18n="btnAnalyze">解析预览</span>
+                    </button>
+                </div>
+            </div>
+
+            <div id="errorBox" class="hidden mt-3 text-sm rounded-xl px-3 py-2 bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"></div>
+        </section>
+
+        <!-- ============ 结果区 ============ -->
+        <div id="results" class="hidden space-y-6"></div>
+
+        <!-- ============ 说明 ============ -->
+        <section class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm mt-6">
+            <h2 class="text-lg font-bold mb-3 flex items-center gap-2">
+                <span class="w-2 h-5 rounded bg-gradient-to-b from-indigo-500 to-cyan-500"></span><span data-i18n="guideTitle">使用说明</span>
+            </h2>
+            <ul class="text-sm text-slate-600 dark:text-slate-300 space-y-2 leading-relaxed list-disc pl-5">
+                <li data-i18n="g1">输入网址模式：抓取页面 HTML 并解析其中的元数据；有防爬保护的站点可能抓取失败，可改用粘贴源码。</li>
+                <li data-i18n="g2">解析范围：Open Graph（og:*、article:* 等）、Twitter Card（twitter:*）以及 title、description、canonical 等标准 HTML 回退值。</li>
+                <li data-i18n="g3">预览卡片：分别按 Open Graph 与 Twitter Card 的常见样式展示标题、描述、站点名与分享图片，缺失字段会显示占位提示。</li>
+                <li data-i18n="g4">完整度检查：重点检查 og:title、og:description、og:image、og:url 等字段，并提示标题/描述过长、图片尺寸偏小、图片使用相对路径等问题。</li>
+                <li data-i18n="g5">推荐尺寸：分享图片建议使用 1200×630（比例约 1.91:1），并同时提供 og:image:width / og:image:height；图片地址应使用绝对 URL。</li>
+                <li data-i18n="g6">所有解析均在浏览器本地完成，不会上传任何数据；复制按钮可导出结构化 JSON 或重新生成的 Meta 标签。</li>
+            </ul>
+        </section>
+
+        <footer class="text-center text-xs text-slate-400 dark:text-slate-600 mt-8">
+            <span data-i18n="footer">所有解析均在浏览器本地完成，不会上传任何数据。</span>
+        </footer>
+    </div>
+
+    <div id="toast" class="toast px-4 py-2 rounded-xl bg-slate-800 text-white text-sm shadow-lg"></div>
+
+    <script>
+        /* ========== 国际化 ========== */
+        const i18n = {
+            zh: {
+                pageTitle: 'OpenGraph 解析预览',
+                h1Main: 'OpenGraph', h1Accent: '解析预览',
+                subtitle: '解析 og:* / twitter:* 元数据 · 社交分享卡片预览 · 完整度检查（纯前端处理）',
+                tabUrl: '输入网址', tabHtml: '粘贴 HTML 源码', loadExample: '加载示例',
+                phUrl: '输入网址，如 example.com 或 https://example.com/page',
+                phHtml: '在此粘贴完整 HTML 源码（浏览器中右键 → 查看网页源代码 → 全选复制）…',
+                phBase: '可选：页面网址（用于解析相对图片地址），如 https://example.com/page',
+                btnAnalyze: '解析预览', analyzing: '解析中…',
+                urlHint: '部分站点有防爬保护，可能抓取失败；失败时请改用「粘贴 HTML 源码」。',
+                errUrl: '请输入网址。', errBase: '网址格式不正确：', errHtml: '请先粘贴 HTML 源码。',
+                errFetch: '抓取失败（目标站点可能有防爬保护或拒绝访问）。请改用「粘贴 HTML 源码」模式。',
+                errEmpty: '没有解析到任何内容，请确认输入的是 HTML 页面。',
+
+                scoreLabel: '元数据完整度',
+                scOg: 'OG 标签', scTwitter: 'Twitter 标签', scScore: '完整度', scIssues: '待优化',
+                qExcellent: '优秀', qGood: '良好', qFair: '一般', qPoor: '需改进',
+
+                issueTitle: '检查结果',
+                ogPreviewTitle: 'Open Graph 预览', twPreviewTitle: 'Twitter Card 预览',
+                previewHint: '预览使用 og:* / twitter:* 的值，缺失时回退到标准 HTML 元数据。',
+                missingTitle: '未设置标题', missingDesc: '未设置描述', unknownSite: '未知站点',
+                noImage: 'NO IMAGE', cardType: '卡片类型',
+
+                metaTitle: '元数据明细',
+                vOg: 'Open Graph', vTwitter: 'Twitter Card', vStandard: '标准 HTML', vAll: '全部 Meta',
+                thTag: '标签', thValue: '内容', thSource: '来源',
+                noMeta: '没有找到对应的元数据',
+                copyJson: '复制 JSON', copyMeta: '复制 Meta 标签',
+                copiedJson: '已复制 JSON', copiedMeta: '已复制 Meta 标签', copyFail: '复制失败，请手动选择复制',
+                metaHint: '推荐在页面中同时提供 Open Graph 与 Twitter Card，以获得更好的社交分享效果。',
+
+                footer: '所有解析均在浏览器本地完成，不会上传任何数据。',
+
+                // 检查项
+                issNoOgTitle: '缺少 og:title', issNoOgTitleD: '社交平台会退回使用 <title>，但建议显式设置以控制分享标题。',
+                issNoOgDesc: '缺少 og:description', issNoOgDescD: '建议补充 1-2 句摘要，社交卡片会更完整。',
+                issNoOgImage: '缺少 og:image', issNoOgImageD: '分享图片是社交卡片最重要的元素之一，建议提供 1200×630 的绝对地址。',
+                issNoOgUrl: '缺少 og:url', issNoOgUrlD: '建议填写页面的规范地址，避免分享时使用带参数的 URL。',
+                issNoOgType: '缺少 og:type', issNoOgTypeD: '常见取值为 website、article、video.other 等。',
+                issNoSiteName: '缺少 og:site_name', issNoSiteNameD: '站点名称会显示在部分平台的卡片中。',
+                issNoTwitterCard: '缺少 twitter:card', issNoTwitterCardD: 'Twitter/X 会自行推断卡片类型，显式设置更稳妥。',
+                issTitleLong: '标题偏长', issTitleLongD: '当前 {n} 个字符，多数平台会截断超过 60 个字符的标题。',
+                issDescLong: '描述偏长', issDescLongD: '当前 {n} 个字符，建议控制在 160 个字符以内。',
+                issImageSmall: '分享图片尺寸偏小', issImageSmallD: '当前声明为 {w}×{h}，推荐至少 600×315，最佳为 1200×630。',
+                issImageRelative: '分享图片使用相对路径', issImageRelativeD: '部分平台无法解析相对地址，建议改为完整的绝对 URL。',
+                issOk: '元数据看起来不错', issOkD: '主要字段齐全，可以正常生成社交分享卡片。',
+
+                guideTitle: '使用说明',
+                g1: '输入网址模式：抓取页面 HTML 并解析其中的元数据；有防爬保护的站点可能抓取失败，可改用粘贴源码。',
+                g2: '解析范围：Open Graph（og:*、article:* 等）、Twitter Card（twitter:*）以及 title、description、canonical 等标准 HTML 回退值。',
+                g3: '预览卡片：分别按 Open Graph 与 Twitter Card 的常见样式展示标题、描述、站点名与分享图片，缺失字段会显示占位提示。',
+                g4: '完整度检查：重点检查 og:title、og:description、og:image、og:url 等字段，并提示标题/描述过长、图片尺寸偏小、图片使用相对路径等问题。',
+                g5: '推荐尺寸：分享图片建议使用 1200×630（比例约 1.91:1），并同时提供 og:image:width / og:image:height；图片地址应使用绝对 URL。',
+                g6: '所有解析均在浏览器本地完成，不会上传任何数据；复制按钮可导出结构化 JSON 或重新生成的 Meta 标签。'
+            },
+            en: {
+                pageTitle: 'OpenGraph Preview',
+                h1Main: 'OpenGraph', h1Accent: 'Preview',
+                subtitle: 'Parse og:* / twitter:* metadata · Social card previews · Completeness checks (100% local)',
+                tabUrl: 'Enter URL', tabHtml: 'Paste HTML source', loadExample: 'Load example',
+                phUrl: 'Enter a URL, e.g. example.com or https://example.com/page',
+                phHtml: 'Paste the full HTML source here (right-click → View Page Source → Select All → Copy)…',
+                phBase: 'Optional: page URL (to resolve relative image URLs), e.g. https://example.com/page',
+                btnAnalyze: 'Preview', analyzing: 'Parsing…',
+                urlHint: 'Some sites block automated fetching and may fail; if so, switch to "Paste HTML source".',
+                errUrl: 'Please enter a URL.', errBase: 'Invalid URL: ', errHtml: 'Please paste HTML source first.',
+                errFetch: 'Fetch failed (the site may block automated requests). Please use "Paste HTML source" instead.',
+                errEmpty: 'Nothing could be parsed. Please make sure the input is an HTML page.',
+
+                scoreLabel: 'Metadata completeness',
+                scOg: 'OG tags', scTwitter: 'Twitter tags', scScore: 'Completeness', scIssues: 'To improve',
+                qExcellent: 'Excellent', qGood: 'Good', qFair: 'Fair', qPoor: 'Needs work',
+
+                issueTitle: 'Checks',
+                ogPreviewTitle: 'Open Graph preview', twPreviewTitle: 'Twitter Card preview',
+                previewHint: 'Previews use og:* / twitter:* values and fall back to standard HTML metadata.',
+                missingTitle: 'No title set', missingDesc: 'No description set', unknownSite: 'Unknown site',
+                noImage: 'NO IMAGE', cardType: 'Card type',
+
+                metaTitle: 'Metadata details',
+                vOg: 'Open Graph', vTwitter: 'Twitter Card', vStandard: 'Standard HTML', vAll: 'All meta',
+                thTag: 'Tag', thValue: 'Content', thSource: 'Source',
+                noMeta: 'No matching metadata found',
+                copyJson: 'Copy JSON', copyMeta: 'Copy meta tags',
+                copiedJson: 'JSON copied', copiedMeta: 'Meta tags copied', copyFail: 'Copy failed, please select and copy manually',
+                metaHint: 'Providing both Open Graph and Twitter Card metadata gives the best social sharing results.',
+
+                footer: 'All parsing runs locally in your browser; nothing is uploaded.',
+
+                issNoOgTitle: 'Missing og:title', issNoOgTitleD: 'Platforms fall back to <title>, but set it explicitly to control the share title.',
+                issNoOgDesc: 'Missing og:description', issNoOgDescD: 'Add a one or two sentence summary for a richer card.',
+                issNoOgImage: 'Missing og:image', issNoOgImageD: 'The share image is one of the most important card elements; provide an absolute 1200×630 image.',
+                issNoOgUrl: 'Missing og:url', issNoOgUrlD: 'Set the canonical page URL to avoid sharing URLs with extra parameters.',
+                issNoOgType: 'Missing og:type', issNoOgTypeD: 'Common values are website, article, video.other, etc.',
+                issNoSiteName: 'Missing og:site_name', issNoSiteNameD: 'The site name appears in cards on some platforms.',
+                issNoTwitterCard: 'Missing twitter:card', issNoTwitterCardD: 'Twitter/X can infer a card type, but setting it explicitly is safer.',
+                issTitleLong: 'Title is long', issTitleLongD: 'Currently {n} characters; most platforms truncate titles over 60 characters.',
+                issDescLong: 'Description is long', issDescLongD: 'Currently {n} characters; keep it within 160 characters.',
+                issImageSmall: 'Share image is small', issImageSmallD: 'Declared as {w}×{h}; use at least 600×315, ideally 1200×630.',
+                issImageRelative: 'Share image uses a relative path', issImageRelativeD: 'Some platforms cannot resolve relative URLs; use a full absolute URL.',
+                issOk: 'Metadata looks good', issOkD: 'The main fields are present and social cards can render properly.',
+
+                guideTitle: 'How to use',
+                g1: 'URL mode: fetch the page HTML and parse its metadata; sites with anti-bot protection may fail, so use paste-source mode instead.',
+                g2: 'Parsed data: Open Graph (og:*, article:*, etc.), Twitter Card (twitter:*), and standard HTML fallbacks such as title, description, and canonical.',
+                g3: 'Preview cards: render title, description, site name, and share image in common Open Graph and Twitter Card styles; missing fields show placeholders.',
+                g4: 'Completeness checks: focus on og:title, og:description, og:image, and og:url, plus warnings for long text, small images, and relative image URLs.',
+                g5: 'Recommended size: use a 1200×630 share image (about 1.91:1) with og:image:width / og:image:height, and always use an absolute URL.',
+                g6: 'Everything runs locally in your browser; the copy buttons export structured JSON or regenerated meta tags.'
+            }
+        };
+
+        // 语言默认：?language= 优先，否则跟随系统
+        const _langParam = new URLSearchParams(location.search).get('language');
+        let lang = (_langParam === 'zh' || _langParam === 'en')
+            ? _langParam
+            : ((navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en');
+        const t = () => i18n[lang];
+        const $ = id => document.getElementById(id);
+        const fmt = (s, vars) => String(s).replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] !== undefined ? vars[k] : m));
+        const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+            ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+        // 静态文案套用（data-i18n / data-i18n-ph）
+        function applyI18n() {
+            document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+            document.title = t().pageTitle;
+            document.querySelectorAll('[data-i18n]').forEach(el => {
+                const v = t()[el.dataset.i18n];
+                if (v !== undefined) el.textContent = v;
+            });
+            document.querySelectorAll('[data-i18n-ph]').forEach(el => {
+                const v = t()[el.dataset.i18nPh];
+                if (v !== undefined) el.placeholder = v;
+            });
+        }
+
+        /* ========== 主题 / 语言跟随系统 ========== */
+        window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', e => {
+            if (!new URLSearchParams(location.search).get('theme')) {
+                document.documentElement.classList.toggle('dark', e.matches);
+            }
+        });
+        window.addEventListener('languagechange', () => {
+            if (_langParam === 'zh' || _langParam === 'en') return; // ?language= 显式指定时不跟随系统
+            lang = (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+            applyI18n();
+            if (result) render();
+        });
+
+        /* ========== 全局状态 ========== */
+        let mode = 'url';        // 默认：输入网址
+        let result = null;       // 解析结果
+        let viewTab = 'og';      // 元数据表格当前视图
+        const PROXY = 'https://hmoexyz.qzz.io/api/proxy/get?url=';
+
+        function switchMode(m) {
+            mode = m;
+            $('tabHtml').classList.toggle('active', m === 'html');
+            $('tabUrl').classList.toggle('active', m === 'url');
+            $('inputHtml').classList.toggle('hidden', m !== 'html');
+            $('inputUrl').classList.toggle('hidden', m !== 'url');
+            $('errorBox').classList.add('hidden');
+        }
+
+        function showErr(msg) {
+            const box = $('errorBox');
+            box.textContent = '⚠️ ' + msg;
+            box.classList.remove('hidden');
+        }
+
+        function toast(msg) {
+            const el = $('toast');
+            el.textContent = msg;
+            el.classList.add('show');
+            clearTimeout(el._h);
+            el._h = setTimeout(() => el.classList.remove('show'), 2200);
+        }
+
+        /* ========== 网址处理 ========== */
+        function normalizeUrl(input) {
+            let s = String(input || '').trim();
+            if (!s) return '';
+            if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) s = 'https://' + s;
+            try { return new URL(s).href; } catch (e) { return ''; }
+        }
+
+        function absUrl(v, base) {
+            if (!v) return '';
+            try { return new URL(v, base || undefined).href; } catch (e) { return v; }
+        }
+
+        // 仅允许 http(s) / data:image，避免把相对路径当成当前站点资源
+        function safeImage(u) {
+            const s = String(u || '').trim();
+            return /^(https?:\/\/|data:image\/)/i.test(s) ? s : '';
+        }
+
+        const isOgKey = k => /^(og|article|profile|book|music|video|fb):/.test(k);
+
+        /* ========== 抓取：先直连，失败再走代理 ========== */
+        async function fetchPage(url) {
+            try {
+                const r = await fetch(url, { redirect: 'follow' });
+                if (r.ok) return await r.text();
+                // 4xx/5xx 也视为直连失败，继续尝试代理
+            } catch (e) { /* 多为 CORS 拦截，转代理 */ }
+            try {
+                const r = await fetch(PROXY + encodeURIComponent(url), { redirect: 'follow' });
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return await r.text();
+            } catch (e) {
+                throw new Error(t().errFetch);
+            }
+        }
+
+        /* ========== 解析核心 ========== */
+        function parsePage(html, baseUrl) {
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+
+            // 收集所有 meta（property / name / itemprop）
+            const allMeta = [];
+            const map = {};
+            Array.from(doc.querySelectorAll('meta')).forEach(m => {
+                const rawKey = (m.getAttribute('property') || m.getAttribute('name') || m.getAttribute('itemprop') || '').trim();
+                const content = (m.getAttribute('content') || '').trim();
+                if (!rawKey || !content) return;
+                const key = rawKey.toLowerCase();
+                const source = m.hasAttribute('property') ? 'property'
+                    : (m.hasAttribute('name') ? 'name' : 'itemprop');
+                allMeta.push({ key, content, source });
+                if (!(key in map)) map[key] = content; // 同名标签取第一个
+            });
+
+            // 标准 HTML 回退值
+            const stdTitle = (doc.querySelector('title')?.textContent || '').trim();
+            const stdDesc = map['description'] || '';
+            const canonicalRaw = (doc.querySelector('link[rel="canonical"]')?.getAttribute('href') || '').trim();
+            const iconRaw = (doc.querySelector('link[rel~="icon"]')?.getAttribute('href') || '').trim();
+            const themeColor = map['theme-color'] || '';
+            const htmlLang = (doc.documentElement.getAttribute('lang') || '').trim();
+
+            // 页面基准：用户提供 > canonical / og:url
+            let base = baseUrl ? normalizeUrl(baseUrl) : '';
+            if (!base) {
+                const cand = canonicalRaw || map['og:url'] || '';
+                if (/^https?:\/\//i.test(cand)) base = cand;
+            }
+
+            const ogMap = {};
+            const twMap = {};
+            Object.keys(map).forEach(k => {
+                if (isOgKey(k)) ogMap[k] = map[k];
+                else if (k.startsWith('twitter:')) twMap[k] = map[k];
+            });
+            const ogList = allMeta.filter(m => isOgKey(m.key));
+            const twList = allMeta.filter(m => m.key.startsWith('twitter:'));
+
+            // 分享图片：优先 secure_url，其次 og:image / twitter:image
+            const imageRaw = map['og:image:secure_url'] || map['og:image']
+                || map['twitter:image'] || map['twitter:image:src'] || '';
+            const image = absUrl(imageRaw, base);
+            const pageUrl = (map['og:url'] ? absUrl(map['og:url'], base) : '')
+                || (canonicalRaw ? absUrl(canonicalRaw, base) : '') || base || '';
+
+            let host = '';
+            try { host = new URL(pageUrl || base).hostname.replace(/^www\./, ''); } catch (e) { }
+
+            const preview = {
+                title: map['og:title'] || map['twitter:title'] || stdTitle || '',
+                description: map['og:description'] || map['twitter:description'] || stdDesc || '',
+                image,
+                imageAlt: map['og:image:alt'] || map['twitter:image:alt'] || '',
+                siteName: map['og:site_name'] || '',
+                host,
+                url: pageUrl,
+                twitterCard: map['twitter:card'] || (image ? 'summary_large_image' : 'summary'),
+                twitterSite: map['twitter:site'] || '',
+                twitterCreator: map['twitter:creator'] || '',
+                type: map['og:type'] || '',
+                locale: map['og:locale'] || ''
+            };
+
+            // 标准 HTML 明细
+            const standardList = [];
+            if (stdTitle) standardList.push({ key: '<title>', content: stdTitle, source: 'title' });
+            if (stdDesc) standardList.push({ key: 'meta description', content: stdDesc, source: 'name' });
+            if (canonicalRaw) standardList.push({ key: 'link canonical', content: canonicalRaw, source: 'link' });
+            if (iconRaw) standardList.push({ key: 'link icon', content: iconRaw, source: 'link' });
+            if (themeColor) standardList.push({ key: 'meta theme-color', content: themeColor, source: 'name' });
+            if (htmlLang) standardList.push({ key: 'html lang', content: htmlLang, source: 'html' });
+
+            /* ---------- 完整度检查 ---------- */
+            const issues = [];
+            const add = (level, key, detailKey, pts, vars) =>
+                issues.push({ level, key, detailKey, pts: pts || 0, vars: vars || null });
+
+            if (!map['og:title']) add('error', 'issNoOgTitle', 'issNoOgTitleD', 25);
+            if (!map['og:description']) add('warn', 'issNoOgDesc', 'issNoOgDescD', 15);
+            if (!map['og:image']) add('warn', 'issNoOgImage', 'issNoOgImageD', 25);
+            if (!map['og:url']) add('info', 'issNoOgUrl', 'issNoOgUrlD', 10);
+            if (!map['og:type']) add('info', 'issNoOgType', 'issNoOgTypeD', 5);
+            if (!map['og:site_name']) add('info', 'issNoSiteName', 'issNoSiteNameD', 5);
+            if (!map['twitter:card']) add('info', 'issNoTwitterCard', 'issNoTwitterCardD', 5);
+
+            const titleLen = preview.title.length;
+            const descLen = preview.description.length;
+            if (titleLen > 60) add('warn', 'issTitleLong', 'issTitleLongD', 5, { n: titleLen });
+            if (descLen > 160) add('warn', 'issDescLong', 'issDescLongD', 5, { n: descLen });
+
+            const iw = parseInt(map['og:image:width'] || '0', 10);
+            const ih = parseInt(map['og:image:height'] || '0', 10);
+            if ((iw && iw < 600) || (ih && ih < 315)) {
+                add('warn', 'issImageSmall', 'issImageSmallD', 5, { w: iw || '?', h: ih || '?' });
+            }
+            if (imageRaw && !/^(https?:|data:image\/)/i.test(imageRaw)) {
+                add('warn', 'issImageRelative', 'issImageRelativeD', 5);
+            }
+            if (!issues.length) add('pass', 'issOk', 'issOkD', 0);
+
+            const score = Math.max(0, 100 - issues.reduce((sum, x) => sum + x.pts, 0));
+
+            return {
+                pageUrl, baseSource: baseUrl ? 'input' : (base ? 'canonical' : ''),
+                ogMap, twMap, ogList, twList, allMeta, standardList,
+                preview, issues, score, imageRaw, iw, ih
+            };
+        }
+
+        /* ========== 输入与抓取 ========== */
+        async function doAnalyze() {
+            const errBox = $('errorBox');
+            errBox.classList.add('hidden');
+            const btns = [$('btnAnalyzeHtml'), $('btnAnalyzeUrl')];
+            btns.forEach(b => { b.disabled = true; b.innerHTML = '<span class="spin"></span><span>' + t().analyzing + '</span>'; });
+
+            try {
+                let html = '', base = '';
+                if (mode === 'html') {
+                    html = $('htmlInput').value.trim();
+                    if (!html) throw new Error(t().errHtml);
+                    const b = $('baseInput').value.trim();
+                    if (b) {
+                        base = normalizeUrl(b);
+                        if (!base) throw new Error(t().errBase + b);
+                    }
+                } else {
+                    const raw = $('urlInput').value.trim();
+                    if (!raw) throw new Error(t().errUrl);
+                    base = normalizeUrl(raw);
+                    if (!base) throw new Error(t().errBase + raw);
+                    html = await fetchPage(base);
+                }
+
+                if (!html || !html.trim()) throw new Error(t().errEmpty);
+                result = parsePage(html, base);
+                viewTab = 'og';
+                render();
+                scrollToEl($('results'));
+            } catch (e) {
+                showErr(e.message || String(e));
+            } finally {
+                btns.forEach(b => { b.disabled = false; b.innerHTML = '<i class="fa-solid fa-magnifying-glass"></i><span>' + t().btnAnalyze + '</span>'; });
+            }
+        }
+
+        // 注意：不要命名为 scrollTo，会覆盖原生 window.scrollTo 造成自递归
+        function scrollToEl(el) {
+            const top = el.getBoundingClientRect().top + window.pageYOffset - 80;
+            window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+        }
+
+        function loadExample() {
+            const sample = [
+                '<!DOCTYPE html>',
+                '<html lang="zh-CN">',
+                '<head>',
+                '  <meta charset="UTF-8">',
+                '  <title>OpenGraph 解析预览工具 · 示例页面</title>',
+                '  <meta name="description" content="这是一个用于演示 OpenGraph 与 Twitter Card 解析效果的示例页面。">',
+                '  <link rel="canonical" href="https://example.com/blog/opengraph-preview">',
+                '  <meta property="og:type" content="article">',
+                '  <meta property="og:site_name" content="Example Blog">',
+                '  <meta property="og:title" content="OpenGraph 解析预览工具">',
+                '  <meta property="og:description" content="输入网址或粘贴 HTML，即可解析 Open Graph / Twitter Card 元数据并生成社交分享卡片预览。">',
+                '  <meta property="og:url" content="https://example.com/blog/opengraph-preview">',
+                '  <meta property="og:image" content="https://picsum.photos/seed/opengraph/1200/630">',
+                '  <meta property="og:image:width" content="1200">',
+                '  <meta property="og:image:height" content="630">',
+                '  <meta property="og:image:alt" content="OpenGraph 预览示例图">',
+                '  <meta property="og:locale" content="zh_CN">',
+                '  <meta name="twitter:card" content="summary_large_image">',
+                '  <meta name="twitter:site" content="@example">',
+                '  <meta name="twitter:title" content="OpenGraph 解析预览工具">',
+                '  <meta name="twitter:description" content="解析 Open Graph / Twitter Card 元数据，生成社交分享卡片预览。">',
+                '  <meta name="twitter:image" content="https://picsum.photos/seed/opengraph/1200/630">',
+                '  <meta name="theme-color" content="#4f46e5">',
+                '</head>',
+                '<body>',
+                '  <h1>OpenGraph 解析预览工具</h1>',
+                '  <p>这是一个示例页面。</p>',
+                '</body>',
+                '</html>'
+            ].join('\n');
+
+            switchMode('html');
+            $('htmlInput').value = sample;
+            $('baseInput').value = 'https://example.com/blog/opengraph-preview';
+            doAnalyze();
+        }
+
+        /* ========== 渲染工具 ========== */
+        function scoreColor(v) { return v >= 90 ? '#16a34a' : v >= 75 ? '#2563eb' : v >= 60 ? '#f59e0b' : '#ef4444'; }
+        function scoreLabel(v) { return v >= 90 ? t().qExcellent : v >= 75 ? t().qGood : v >= 60 ? t().qFair : t().qPoor; }
+
+        function statCard(label, value, color) {
+            return '<div class="stat-card" style="--sc:' + color + '">' +
+                '<div class="text-xl font-black mono stat-val">' + value + '</div>' +
+                '<div class="text-[10px] font-semibold stat-lbl">' + label + '</div></div>';
+        }
+
+        function imageBlock(url, cls) {
+            const safe = safeImage(url);
+            return '<div class="' + cls + '">' +
+                '<div class="img-ph"><i class="fa-regular fa-image text-lg"></i><span>' + t().noImage + '</span></div>' +
+                (safe ? '<img src="' + esc(safe) + '" alt="" loading="lazy" onerror="this.remove()">' : '') +
+                '</div>';
+        }
+
+        function ogPreviewHTML() {
+            const p = result.preview;
+            const site = (p.siteName || p.host || t().unknownSite);
+            return '<div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">' +
+                '<div class="flex items-center justify-between gap-2 mb-3">' +
+                '<h3 class="text-sm font-bold flex items-center gap-2"><i class="fa-brands fa-facebook text-blue-600"></i>' + t().ogPreviewTitle + '</h3>' +
+                '<span class="badge b-og">OG</span></div>' +
+                '<div class="preview-card">' +
+                imageBlock(p.image, 'og-img') +
+                '<div class="og-body">' +
+                '<div class="og-domain">' + esc(site) + '</div>' +
+                '<div class="og-title">' + esc(p.title || t().missingTitle) + '</div>' +
+                '<div class="og-desc">' + esc(p.description || t().missingDesc) + '</div>' +
+                '</div></div></div>';
+        }
+
+        function twPreviewHTML() {
+            const p = result.preview;
+            const card = String(p.twitterCard || 'summary_large_image').toLowerCase();
+            const small = card === 'summary';
+            const site = (p.siteName || p.host || t().unknownSite);
+            return '<div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">' +
+                '<div class="flex items-center justify-between gap-2 mb-3">' +
+                '<h3 class="text-sm font-bold flex items-center gap-2"><i class="fa-brands fa-x-twitter text-slate-800 dark:text-slate-200"></i>' + t().twPreviewTitle + '</h3>' +
+                '<span class="badge b-tw">' + esc(card) + '</span></div>' +
+                '<div class="preview-card tw-card' + (small ? ' tw-small' : '') + '">' +
+                imageBlock(p.image, 'tw-img') +
+                '<div class="tw-body">' +
+                '<div class="tw-title">' + esc(p.title || t().missingTitle) + '</div>' +
+                '<div class="tw-desc">' + esc(p.description || t().missingDesc) + '</div>' +
+                '<div class="tw-domain">' + esc(site) + '</div>' +
+                '</div></div></div>';
+        }
+
+        function issueHTML(is) {
+            const cls = is.level === 'pass' ? 'ins-pass' : is.level === 'warning' ? 'ins-warn' : is.level === 'error' ? 'ins-err' : 'ins-info';
+            const rcls = is.level === 'pass' ? 'r-pass' : is.level === 'warning' ? 'r-warn' : is.level === 'error' ? 'r-err' : 'r-info';
+            const mark = is.level === 'pass' ? '✓' : is.level === 'warning' ? '!' : is.level === 'error' ? '✕' : 'ℹ';
+            const text = fmt(t()[is.key] || is.key, is.vars);
+            const detail = is.detailKey ? fmt(t()[is.detailKey] || is.detailKey, is.vars) : '';
+            return '<div class="ins-row ' + rcls + '"><div class="ins-dot ' + cls + '">' + mark + '</div>' +
+                '<div class="flex-1"><div class="flex items-start gap-2 flex-wrap">' +
+                '<span class="text-[13px] font-semibold">' + esc(text) + '</span>' +
+                (is.pts ? '<span class="ded-chip">-' + is.pts + '</span>' : '') + '</div>' +
+                (detail ? '<div class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">' + esc(detail) + '</div>' : '') +
+                '</div></div>';
+        }
+
+        function renderIssues() {
+            let h = '<div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">';
+            h += '<div class="panel-head ph-issue px-4 py-2.5 text-sm font-bold">🔍 ' + t().issueTitle + '</div>';
+            result.issues.forEach(is => { h += issueHTML(is); });
+            return h + '</div>';
+        }
+
+        function metaRows() {
+            if (viewTab === 'twitter') return result.twList;
+            if (viewTab === 'standard') return result.standardList;
+            if (viewTab === 'all') return result.allMeta;
+            return result.ogList;
+        }
+
+        function renderMetaTable() {
+            const rows = metaRows();
+            if (!rows.length) {
+                return '<div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-center text-slate-400 py-10 text-sm">' + t().noMeta + '</div>';
+            }
+            let h = '<div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">' +
+                '<div class="meta-head"><span>' + t().thTag + '</span><span>' + t().thValue + '</span><span>' + t().thSource + '</span></div>' +
+                '<div class="max-h-[520px] overflow-y-auto">';
+            rows.forEach(r => {
+                h += '<div class="meta-row">' +
+                    '<div class="meta-key">' + esc(r.key) + '</div>' +
+                    '<div class="meta-val">' + esc(r.content) + '</div>' +
+                    '<div class="meta-src"><span class="badge b-mut">' + esc(r.source) + '</span></div>' +
+                    '</div>';
+            });
+            return h + '</div></div>';
+        }
+
+        function vtab(key, label) {
+            return '<button class="btn-ghost' + (viewTab === key ? ' active' : '') + '" onclick="setView(\'' + key + '\')">' + label + '</button>';
+        }
+
+        function render() {
+            if (!result) return;
+            const el = $('results');
+            el.classList.remove('hidden');
+            const r = result;
+            const issueCount = r.issues.filter(i => i.level === 'warn' || i.level === 'error').length;
+
+            let h = '<div class="space-y-6">';
+
+            // 网址 + 复制按钮
+            h += '<div class="flex flex-wrap items-center justify-between gap-3">';
+            h += '<div class="text-xs text-slate-400 break-all">' +
+                (r.pageUrl ? '🔗 <span class="mono font-semibold text-indigo-600 dark:text-indigo-400">' + esc(r.pageUrl) + '</span>' : '') +
+                '</div>';
+            h += '<div class="flex flex-wrap gap-2">' +
+                '<button class="btn-ghost" onclick="copyJson()"><i class="fa-regular fa-copy"></i>' + t().copyJson + '</button>' +
+                '<button class="btn-ghost" onclick="copyMeta()"><i class="fa-solid fa-code"></i>' + t().copyMeta + '</button>' +
+                '</div></div>';
+
+            // 统计卡
+            h += '<div class="grid grid-cols-2 sm:grid-cols-4 gap-3">';
+            h += statCard(t().scOg, r.ogList.length, '#4f46e5');
+            h += statCard(t().scTwitter, r.twList.length, '#0ea5e9');
+            h += statCard(t().scScore, r.score + '%', scoreColor(r.score));
+            h += statCard(t().scIssues, issueCount, issueCount ? '#f59e0b' : '#16a34a');
+            h += '</div>';
+
+            // 评分说明
+            h += '<div class="flex items-center gap-3 px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">' +
+                '<div class="text-sm font-bold" style="color:' + scoreColor(r.score) + '">' + t().scoreLabel + ' · ' + scoreLabel(r.score) + '</div>' +
+                '<div class="flex-1 h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">' +
+                '<div class="h-full rounded-full" style="width:' + r.score + '%;background:linear-gradient(90deg,#6366f1,#a855f7,' + scoreColor(r.score) + ')"></div>' +
+                '</div><div class="mono text-sm font-black" style="color:' + scoreColor(r.score) + '">' + r.score + '<span class="text-[10px] text-slate-400 font-normal">/100</span></div></div>';
+
+            // 检查结果
+            h += renderIssues();
+
+            // 预览卡片
+            h += '<div class="grid lg:grid-cols-2 gap-6">' + ogPreviewHTML() + twPreviewHTML() + '</div>';
+            h += '<div class="tip-bar rounded-xl px-4 py-3 text-xs text-slate-700 dark:text-slate-200 leading-relaxed">' +
+                '💡 <b class="font-extrabold">TIP</b> ' + t().previewHint + '</div>';
+
+            // 元数据明细
+            h += '<div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">';
+            h += '<div class="flex flex-wrap items-center justify-between gap-3 mb-3">';
+            h += '<h3 class="text-sm font-bold flex items-center gap-2"><i class="fa-solid fa-table-list text-teal-600"></i>' + t().metaTitle + '</h3>';
+            h += '<div class="flex flex-wrap gap-2">';
+            h += vtab('og', t().vOg + ' ' + r.ogList.length);
+            h += vtab('twitter', t().vTwitter + ' ' + r.twList.length);
+            h += vtab('standard', t().vStandard + ' ' + r.standardList.length);
+            h += vtab('all', t().vAll + ' ' + r.allMeta.length);
+            h += '</div></div>';
+            h += renderMetaTable();
+            h += '<div class="text-xs text-slate-400 dark:text-slate-500 mt-3">' + t().metaHint + '</div>';
+            h += '</div>';
+
+            h += '</div>';
+            el.innerHTML = h;
+        }
+
+        function setView(v) { viewTab = v; render(); }
+
+        /* ========== 复制 ========== */
+        async function copyText(text, okMsg) {
+            try {
+                await navigator.clipboard.writeText(text);
+                toast(okMsg);
+            } catch (e) {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                try { document.execCommand('copy'); toast(okMsg); }
+                catch (e2) { toast(t().copyFail); }
+                ta.remove();
+            }
+        }
+
+        function copyJson() {
+            if (!result) return;
+            const r = result;
+            const data = {
+                url: r.pageUrl,
+                openGraph: r.ogMap,
+                twitterCard: r.twMap,
+                standard: r.standardList.reduce((o, x) => (o[x.key] = x.content, o), {}),
+                preview: r.preview,
+                score: r.score,
+                issues: r.issues.map(x => ({
+                    level: x.level,
+                    key: x.key,
+                    points: x.pts,
+                    vars: x.vars
+                }))
+            };
+            copyText(JSON.stringify(data, null, 2), t().copiedJson);
+        }
+
+        function copyMeta() {
+            if (!result) return;
+            const p = result.preview;
+            const lines = [];
+            const push = (attr, key, val) => {
+                if (val) lines.push('<meta ' + attr + '="' + key + '" content="' + esc(val) + '">');
+            };
+            push('property', 'og:title', p.title);
+            push('property', 'og:description', p.description);
+            push('property', 'og:image', p.image);
+            push('property', 'og:url', p.url);
+            push('property', 'og:type', p.type);
+            push('property', 'og:site_name', p.siteName);
+            push('property', 'og:locale', p.locale);
+            push('name', 'twitter:card', p.twitterCard);
+            push('name', 'twitter:title', p.title);
+            push('name', 'twitter:description', p.description);
+            push('name', 'twitter:image', p.image);
+            push('name', 'twitter:site', p.twitterSite);
+            push('name', 'twitter:creator', p.twitterCreator);
+            copyText(lines.join('\n'), t().copiedMeta);
+        }
+
+        /* ========== 初始化 ========== */
+        applyI18n();
+        // 允许 ?mode=html 显式切到源码模式（默认为网址模式）
+        if (new URLSearchParams(location.search).get('mode') === 'html') switchMode('html');
+    </script>
+</body>
+</html>

@@ -35,3 +35,4 @@ AI 生成的一些乱七八糟的应用
 * [验证码生成](https://hubenchang0515.github.io/ai-misc/verification-code)
 * [元素周期表](https://hubenchang0515.github.io/ai-misc/periodic-table)
 * [JWT 编解码](https://hubenchang0515.github.io/ai-misc/jwt)
+* [OpenGraph · 解析预览](https://hubenchang0515.github.io/ai-misc/opengraph)
